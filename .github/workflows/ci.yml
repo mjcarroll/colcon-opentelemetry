@@ -23,6 +23,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
+          activate-environment: true
       - run: uv pip install -e .[test]
       - run: python -m flake8 colcon_opentelemetry test
       - run: python -m pytest -q test
