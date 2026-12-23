@@ -1,0 +1,57 @@
+# Copyright 2026 Open Source Robotics Foundation, Inc.
+# Licensed under the Apache License, Version 2.0
+
+import json
+
+from colcon_opentelemetry.file_exporter import to_otlp_json
+from colcon_opentelemetry.run import _severity
+from colcon_opentelemetry.run import command_name
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest)
+import pytest
+
+
+@pytest.mark.parametrize('cmd, name', [
+    (['/usr/bin/cmake', '/ws/src/pkg', '-G', 'Ninja'], 'cmake'),
+    (['/usr/bin/cmake', '--build', '/ws/build/pkg'], 'cmake --build'),
+    (['ctest', '-C', 'Release', '-D', 'ExperimentalTest'],
+     'ctest -C Release'),
+    (['/v/bin/python', '-W', 'ignore:setup.py install is deprecated',
+      'setup.py', 'egg_info', '--egg-base', 'x'],
+     'python setup.py egg_info'),
+    (['/usr/bin/python3', '-m', 'pytest', '--junit-xml=x'],
+     'python3 -m pytest'),
+    (['make', 'CFLAGS=-O2'], 'make'),
+    ([], 'command'),
+])
+def test_command_name(cmd, name):
+    assert command_name(cmd) == name
+
+
+@pytest.mark.parametrize('line, severity', [
+    ('foo.cpp:3:1: error: expected', 'ERROR'),
+    ('CMake Error at CMakeLists.txt:3', 'ERROR'),
+    ('[  FAILED  ] Foo.bar', 'ERROR'),
+    ('Traceback (most recent call last):', 'ERROR'),
+    ('foo.cpp:3:1: warning: unused', 'WARN'),
+    ('-- Looking for strerror_r', 'INFO'),
+    ('-- Performing Test HAVE_X - Failed', 'INFO'),
+    ('0 errors', 'INFO'),
+])
+def test_severity(line, severity):
+    assert _severity(line)[1] == severity
+
+
+def test_otlp_json_ids_are_hex():
+    request = ExportTraceServiceRequest()
+    span = request.resource_spans.add().scope_spans.add().spans.add()
+    span.trace_id = bytes.fromhex('0af7651916cd43dd8448eb211c80319c')
+    span.span_id = bytes.fromhex('b7ad6b7169203331')
+    span.kind = 1
+    span.start_time_unix_nano = 1798020000000000000
+    data = json.loads(to_otlp_json(request))
+    out = data['resourceSpans'][0]['scopeSpans'][0]['spans'][0]
+    assert out['traceId'] == '0af7651916cd43dd8448eb211c80319c'
+    assert out['spanId'] == 'b7ad6b7169203331'
+    assert out['kind'] == 1
+    assert out['startTimeUnixNano'] == '1798020000000000000'
