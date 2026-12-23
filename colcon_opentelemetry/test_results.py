@@ -65,9 +65,11 @@ def _timestamp_ns(value):
     try:
         # Python < 3.11 does not accept a trailing Z
         parsed = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
-    except ValueError:
+        # Windows raises OSError for local times its C library cannot
+        # convert, such as placeholder dates before 1970
+        return int(parsed.timestamp() * 1e9)
+    except (ValueError, OverflowError, OSError):
         return None
-    return int(parsed.timestamp() * 1e9)
 
 
 def _message(element):
@@ -202,10 +204,11 @@ def collect(base, since=None):
     for path in find_result_files(base, since):
         try:
             root = ElementTree.parse(path).getroot()
-        except (ElementTree.ParseError, OSError):
+            if root.tag in ('testsuites', 'testsuite'):
+                junit += parse_junit(root, path)
+            elif root.tag == 'Site':
+                ctest += parse_ctest(root, path)
+        except Exception:  # noqa: B902
+            # one unreadable file must not hide the package's other results
             continue
-        if root.tag in ('testsuites', 'testsuite'):
-            junit += parse_junit(root, path)
-        elif root.tag == 'Site':
-            ctest += parse_ctest(root, path)
     return junit or ctest

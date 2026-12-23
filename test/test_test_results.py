@@ -134,3 +134,31 @@ def test_stale_and_unrelated_files_ignored(tmp_path):
     assert test_results.collect(str(tmp_path), since=now - 60) == []
     assert test_results.collect(str(tmp_path / 'missing')) == []
     assert test_results.collect(None) == []
+
+
+def test_unconvertible_timestamp(tmp_path, monkeypatch):
+    # Windows raises OSError for local times it cannot convert
+    class _Datetime(test_results.datetime):
+        def timestamp(self):
+            raise OSError(22, 'Invalid argument')
+
+    monkeypatch.setattr(test_results, 'datetime', _Datetime)
+    _write(str(tmp_path / 'pytest.xml'), PYTEST)
+    cases = _by_name(test_results.collect(str(tmp_path)))
+    assert cases['test_bad'].status == test_results.FAIL
+    assert cases['test_bad'].timestamp_ns is None
+
+
+def test_bad_file_keeps_other_results(tmp_path, monkeypatch):
+    _write(str(tmp_path / 'a' / 'pytest.xml'), PYTEST)
+    _write(str(tmp_path / 'b' / 'foo.gtest.xml'), GTEST)
+    parse_junit = test_results.parse_junit
+
+    def flaky(root, path):
+        if 'gtest' in path:
+            raise RuntimeError('boom')
+        return parse_junit(root, path)
+
+    monkeypatch.setattr(test_results, 'parse_junit', flaky)
+    names = {c.name for c in test_results.collect(str(tmp_path))}
+    assert names == {'test_ok', 'test_bad', 'test_broken'}
