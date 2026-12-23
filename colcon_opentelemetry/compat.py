@@ -11,8 +11,14 @@ try:
 except ImportError:  # pragma: no cover
     from opentelemetry.sdk._logs import LoggerProvider  # noqa: F401
     from opentelemetry.sdk._logs.export import (  # noqa: F401
-        BatchLogRecordProcessor, LogExporter as LogRecordExporter,
-        LogExportResult as LogRecordExportResult)
+        BatchLogRecordProcessor)
+    try:
+        from opentelemetry.sdk._logs.export import (  # noqa: F401
+            LogRecordExporter, LogRecordExportResult)
+    except ImportError:
+        from opentelemetry.sdk._logs.export import (  # noqa: F401
+            LogExporter as LogRecordExporter,
+            LogExportResult as LogRecordExportResult)
 
 try:
     from opentelemetry.logs import SeverityNumber  # noqa: F401
