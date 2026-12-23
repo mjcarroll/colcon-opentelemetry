@@ -18,6 +18,9 @@ _MESSAGE_MAX = 2000
 class TestCase:
     """One test case result."""
 
+    # not a test, despite the name
+    __test__ = False
+
     __slots__ = (
         'suite', 'classname', 'name', 'status', 'seconds', 'timestamp_ns',
         'message', 'source')
