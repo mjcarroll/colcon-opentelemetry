@@ -113,6 +113,15 @@ def command_name(cmd):
     return ' '.join(words)
 
 
+# pytest's exit code when it collected no tests
+_PYTEST_NO_TESTS = 5
+
+
+def _is_pytest(cmd):
+    words = command_name(cmd).split()
+    return 'pytest' in words or words[0].startswith('pytest')
+
+
 def _parent_context():
     """Extract the parent from the TRACEPARENT/TRACESTATE env carriers."""
     carrier = {}
@@ -471,7 +480,10 @@ class Run:
         rc = data.returncode
         if isinstance(rc, int):
             span.set_attribute('process.exit.code', rc)
-        if rc not in (0, None):
+        if rc == _PYTEST_NO_TESTS and _is_pytest(data.cmd):
+            # colcon treats a pytest run that collected no tests as passed
+            span.set_attribute('colcon.test.no_tests_collected', True)
+        elif rc not in (0, None):
             span.set_status(Status(StatusCode.ERROR, f'exit code {rc}'))
         span.end(end_time=time.time_ns())
 

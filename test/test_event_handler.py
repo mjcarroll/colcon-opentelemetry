@@ -94,6 +94,9 @@ def test_test_run(env, monkeypatch):
     handler((JobQueued('lib', set()), lib))
     handler((JobQueued('app', {'lib'}), app))
     handler((JobStarted('lib'), lib))
+    pytest_cmd = ['/usr/bin/python3', '-m', 'pytest', '--junit-xml=x']
+    handler((Command(pytest_cmd, cwd='/s/lib'), lib))
+    handler((CommandEnded(pytest_cmd, cwd='/s/lib', returncode=5), lib))
     handler((JobEnded('lib', 0), lib))
     handler((JobStarted('app'), app))
     handler((Command(['ctest', '-C', 'Release'], cwd='/b/app'), app))
@@ -134,6 +137,10 @@ def test_test_run(env, monkeypatch):
     command = spans['ctest -C Release']
     assert command['parentSpanId'] == app_span['spanId']
     assert _attrs(command)['process.exit.code'] == '8'
+    # pytest collecting no tests is not an error, as colcon sees it
+    pytest_span = spans['python3 -m pytest']
+    assert pytest_span['status'].get('code', 0) == 0
+    assert _attrs(pytest_span)['colcon.test.no_tests_collected'] is True
 
     # failed tests and slow ones get spans, fast passing ones do not
     assert spans['test test.test_c.test_bad']['parentSpanId'] == \
