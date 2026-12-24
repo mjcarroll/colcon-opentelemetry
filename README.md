@@ -96,6 +96,22 @@ When the collector sends logs to Loki, cap its log batches, e.g. a `batch` proce
 `send_batch_max_size: 1000`. Loki forwards each push to its ingester over gRPC, limited to 4 MiB by
 default, and answers a larger push with a 503 that the collector retries without end.
 
+## Reports
+
+`colcon-otel-report` turns the trace files into Markdown for a CI summary or a PR comment, with no
+backend. Given one run it shows phase and verb times, failures, flaky tests, the critical path,
+ccache misses by package and the slowest packages and tests. Given two (base first), it compares
+them: time changes, new and fixed failures, new flaky tests, packages that joined or left the
+critical path, and per-package build times that moved by more than `--min-change` seconds and 20%.
+
+```
+colcon-otel-report log/                       # one run
+colcon-otel-report nightly-123/ log/ -o report.md
+```
+
+A run is a directory searched for `traces.jsonl` (or `.gz`), or trace files, including a trace
+fetched from Tempo or with `gcx traces get <id> -o json`.
+
 ## Configuration
 
 All configuration is through environment variables, because colcon event handlers cannot add
