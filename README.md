@@ -42,6 +42,12 @@ compiler, CMake, gtest or Python errors and warnings, and INFO otherwise. Every 
 gets one record (`colcon.event=test_result`) with its name, suite, status, duration and failure
 message. Per-test history lives here, not in metrics. colcon's own warnings are forwarded too.
 
+**Flaky tests.** `colcon test --retest-until-pass` reruns failed CTest tests, and the result files
+keep only the last attempt, so a test that failed once and then passed looks like a pass. The
+extension follows CTest's result lines instead: such a test gets a WARN record
+(`colcon.event=test_flaky`, `colcon.test.attempts`), its package span gets `colcon.tests.flaky`
+and `colcon.tests.flaky_names`, and `colcon.tests.flaky` counts them by package.
+
 **Metrics.** Low-cardinality metrics for dashboards and alerts:
 
 | Metric | Type | Attributes |
@@ -51,6 +57,7 @@ message. Per-test history lives here, not in metrics. colcon's own warnings are 
 | `colcon.package.queue_wait` | histogram, s | `colcon.verb` (time between dependencies done and the job starting: not enough workers) |
 | `colcon.packages` | counter | `colcon.verb`, `colcon.result` |
 | `colcon.tests` | counter | `colcon.package.name`, `colcon.test.status` (pass, fail, error, skipped) |
+| `colcon.tests.flaky` | counter | `colcon.package.name` |
 | `colcon.package.log_lines` | counter | `colcon.verb`, `colcon.package.name`, `log.severity` (warn, error) |
 | `colcon.run.critical_path.duration` | gauge, s | `colcon.verb` |
 | `colcon.run.parallelism` | gauge | `colcon.verb` |

@@ -233,3 +233,36 @@ def test_disabled(env, monkeypatch):
     handler.context = None
     assert handler._run is None
     assert not (env / 'otel').exists()
+
+
+def test_flaky_ctest(env):
+    handler = _handler('test')
+    pkg = _job('pkg', env / 'build' / 'pkg')
+    handler((JobQueued('pkg', set()), pkg))
+    handler((JobStarted('pkg'), pkg))
+    # the first ctest run, then the --retest-until-pass rerun
+    for line in (
+        '1/3 Test #1: stable ..........   Passed    0.50 sec',
+        '2/3 Test #2: flaky_one ........***Failed   31.09 sec',
+        '3/3 Test #3: broken ..........***Timeout  60.00 sec',
+        '1/2 Test #2: flaky_one ........   Passed    1.00 sec',
+        '2/2 Test #3: broken ..........***Timeout  60.00 sec',
+        '      2 - flaky_one (Failed)',
+    ):
+        handler((StdoutLine(line + '\n'), pkg))
+    handler((JobEnded('pkg', 0), pkg))
+    handler((EventReactorShutdown(), None))
+
+    out = env / 'otel'
+    span = {s['name']: s for s in _spans(out)}['test pkg']
+    assert _attrs(span)['colcon.tests.flaky'] == '1'
+    assert _attrs(span)['colcon.tests.flaky_names'] == {
+        'values': [{'stringValue': 'flaky_one'}]}
+    flaky = [r for r in _logs(out)
+             if _attrs(r).get('colcon.event') == 'test_flaky']
+    assert [r['body']['stringValue'] for r in flaky] == [
+        'flaky flaky_one: failed, then passed on attempt 2']
+    assert flaky[0]['severityText'] == 'WARN'
+    points = _metrics(out)['colcon.tests.flaky']['sum']['dataPoints']
+    assert [(p['asInt'], _attrs(p)) for p in points] == [
+        ('1', {'colcon.package.name': 'pkg'})]

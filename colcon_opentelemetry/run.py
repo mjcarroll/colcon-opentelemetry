@@ -59,6 +59,12 @@ _DURATION_BUCKETS = (
     14400)
 
 _FAILED_MODE_BUFFER = 20000
+# a CTest result line: '  4/55 Test  #4: name ......***Failed   31.09 sec'
+_CTEST_RESULT = re.compile(
+    r'^\s*\d+/\d+ Test +#\d+: (\S+) [ .]*'
+    r'(Passed|\*\*\*Failed|\*\*\*Timeout|\*\*\*Exception|'
+    r'\*\*\*Not Run)')
+_FLAKY_NAMES_MAX = 50
 _ARGS_MAX = 64
 _ARG_LEN_MAX = 512
 
@@ -164,7 +170,7 @@ class _Job:
     __slots__ = (
         'name', 'type', 'path', 'dependencies', 'result_base', 'start_ns',
         'end_ns', 'rc', 'result', 'span', 'ctx', 'commands', 'test_failures',
-        'buffer', 'lines', 'queue_wait', 'tests')
+        'buffer', 'lines', 'ctest_outcomes', 'queue_wait', 'tests')
 
     def __init__(self, name):
         self.name = name
@@ -182,6 +188,8 @@ class _Job:
         self.test_failures = False
         self.buffer = None
         self.lines = {'stdout': 0, 'stderr': 0, 'WARN': 0, 'ERROR': 0}
+        # CTest test name -> outcomes in order, across retries
+        self.ctest_outcomes = {}
         self.queue_wait = None
         self.tests = None
 
@@ -322,6 +330,9 @@ class Run:
         self.m_tests = meter.create_counter(
             'colcon.tests', unit='{test}',
             description='Test cases by package and status')
+        self.m_flaky = meter.create_counter(
+            'colcon.tests.flaky', unit='{test}',
+            description='CTest tests that failed, then passed on a retry')
         self.m_log_lines = meter.create_counter(
             'colcon.package.log_lines', unit='{line}',
             description='Package output lines by severity')
@@ -501,6 +512,12 @@ class Run:
             state.lines[stream] += 1
             if severity[1] != 'INFO':
                 state.lines[severity[1]] += 1
+            if self.verb == 'test' and 'Test' in line:
+                match = _CTEST_RESULT.match(line)
+                if match:
+                    state.ctest_outcomes.setdefault(
+                        match.group(1), []).append(
+                            match.group(2) == 'Passed')
 
         mode = self.config.logs
         if mode == 'none' or (mode == 'stderr' and stream != 'stderr'):
@@ -581,6 +598,11 @@ class Run:
         if tests is not None:
             span.set_attributes({
                 f'colcon.tests.{key}': value for key, value in tests.items()})
+        flaky = self._record_flaky(state)
+        if flaky:
+            span.set_attributes({
+                'colcon.tests.flaky': len(flaky),
+                'colcon.tests.flaky_names': flaky[:_FLAKY_NAMES_MAX]})
         if state.result in (FAILURE, CANCELLATION):
             reason = 'test failures' if state.test_failures and not data.rc \
                 else f'exited with {data.rc}'
@@ -605,6 +627,30 @@ class Run:
                     self.emit_log(
                         timestamp, line, severity, state.ctx, attributes)
             state.buffer = None
+
+    def _record_flaky(self, state):
+        """Report CTest tests that failed, then passed on a retry.
+
+        ``--retest-until-pass`` reruns failed tests, and their result files
+        keep only the last attempt: the failure is visible only in the output.
+        """
+        flaky = sorted(
+            name for name, outcomes in state.ctest_outcomes.items()
+            if outcomes[-1] and not all(outcomes))
+        for index, name in enumerate(flaky):
+            attempts = len(state.ctest_outcomes[name])
+            self.emit_log(
+                state.end_ns + index,
+                f'flaky {name}: failed, then passed on attempt {attempts}',
+                (SeverityNumber.WARN, 'WARN'), state.ctx, {
+                    'colcon.package.name': state.name,
+                    'colcon.verb': self.verb,
+                    'colcon.event': 'test_flaky',
+                    'test.case.name': name,
+                    'colcon.test.attempts': attempts})
+        if flaky:
+            self.m_flaky.add(len(flaky), {'colcon.package.name': state.name})
+        return flaky
 
     def _record_tests(self, state):
         counts = {
