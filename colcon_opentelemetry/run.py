@@ -646,8 +646,10 @@ class Run:
                     body += '\n' + case.message
                 severity = (SeverityNumber.ERROR, 'ERROR') if case.failed \
                     else (SeverityNumber.INFO, 'INFO')
-                # At the package end: Loki accepts these without reordering
-                self.emit_log(state.end_ns, body, severity, ctx, {
+                # At the package end: Loki accepts these without reordering.
+                # One nanosecond apart: Loki drops records that share time
+                # and body, and CTest can list several tests of one name.
+                self.emit_log(state.end_ns + index, body, severity, ctx, {
                     **attributes, 'colcon.verb': self.verb,
                     'colcon.event': 'test_result'})
         for status in (test_results.PASS, test_results.FAIL,

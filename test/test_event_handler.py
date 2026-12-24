@@ -150,6 +150,8 @@ def test_test_run(env, monkeypatch):
     results = [r for r in logs
                if _attrs(r).get('colcon.event') == 'test_result']
     assert len(results) == 3
+    # distinct times, or Loki drops same-named cases as duplicates
+    assert len({r['timeUnixNano'] for r in results}) == 3
     bad = [r for r in results
            if _attrs(r)['test.case.name'] == 'test.test_c.test_bad'][0]
     assert bad['spanId'] == spans['test test.test_c.test_bad']['spanId']
