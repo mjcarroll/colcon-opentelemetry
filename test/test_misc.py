@@ -55,3 +55,36 @@ def test_otlp_json_ids_are_hex():
     assert out['spanId'] == 'b7ad6b7169203331'
     assert out['kind'] == 1
     assert out['startTimeUnixNano'] == '1798020000000000000'
+
+
+def test_file_metrics_only_export_changes(tmp_path):
+    import json
+
+    from colcon_opentelemetry.file_exporter import FileMetricExporter
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import \
+        PeriodicExportingMetricReader
+
+    reader = PeriodicExportingMetricReader(
+        FileMetricExporter(str(tmp_path)), export_interval_millis=3600000)
+    provider = MeterProvider(metric_readers=[reader])
+    duration = provider.get_meter('t').create_histogram('d')
+    duration.record(1.0, {'pkg': 'a'})
+    reader.force_flush()
+    duration.record(2.0, {'pkg': 'b'})
+    reader.force_flush()
+    reader.force_flush()
+    duration.record(3.0, {'pkg': 'a'})
+    reader.force_flush()
+    provider.shutdown()
+
+    def packages(line):
+        return [
+            p['attributes'][0]['value']['stringValue']
+            for rm in json.loads(line)['resourceMetrics']
+            for sm in rm['scopeMetrics'] for m in sm['metrics']
+            for p in m['histogram']['dataPoints']]
+
+    lines = (tmp_path / 'metrics.jsonl').read_text().splitlines()
+    # nothing changed in the third export, so it wrote no line
+    assert [packages(line) for line in lines] == [['a'], ['b'], ['a']]

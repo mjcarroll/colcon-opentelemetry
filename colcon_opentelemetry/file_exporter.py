@@ -118,21 +118,77 @@ class FileLogExporter(LogRecordExporter):
         return True
 
 
+_POINT_KINDS = (
+    'sum', 'gauge', 'histogram', 'exponential_histogram', 'summary')
+
+
+def _has_points(metric):
+    kind = metric.WhichOneof('data')
+    return kind not in _POINT_KINDS or len(getattr(metric, kind).data_points)
+
+
+def _prune(repeated, keep):
+    for i in reversed(range(len(repeated))):
+        if not keep(repeated[i]):
+            del repeated[i]
+
+
 class FileMetricExporter(MetricExporter):
-    """Append metrics to ``metrics.jsonl``."""
+    """
+    Append metrics to ``metrics.jsonl``.
+
+    Temporality stays cumulative, but a data point whose value has not
+    changed since the last export is left out. Otherwise every export
+    repeats every package's series, which made a full ROS 2 run's metrics
+    about 100 MB.
+    """
 
     def __init__(self, directory):  # noqa: D107
         super().__init__()
         self._out = _JsonLinesFile(os.path.join(directory, METRICS_FILE))
+        self._last = {}
 
     def export(  # noqa: D102
         self, metrics_data, timeout_millis=10000, **kwargs,
     ):
+        request = encode_metrics(metrics_data)
+        if not self._drop_unchanged(request):
+            return MetricExportResult.SUCCESS
         try:
-            self._out.write(encode_metrics(metrics_data))
+            self._out.write(request)
         except OSError:
             return MetricExportResult.FAILURE
         return MetricExportResult.SUCCESS
+
+    def _drop_unchanged(self, request):
+        """Remove unchanged data points; return the number kept."""
+        kept = 0
+        for resource in request.resource_metrics:
+            for scope in resource.scope_metrics:
+                for metric in scope.metrics:
+                    kind = metric.WhichOneof('data')
+                    if kind not in _POINT_KINDS:
+                        continue
+                    points = getattr(metric, kind).data_points
+                    for i in reversed(range(len(points))):
+                        point = points[i]
+                        key = (
+                            scope.scope.name, metric.name, b''.join(
+                                a.SerializeToString(deterministic=True)
+                                for a in point.attributes))
+                        value = type(point)()
+                        value.CopyFrom(point)
+                        value.time_unix_nano = 0
+                        value = value.SerializeToString(deterministic=True)
+                        if self._last.get(key) == value:
+                            del points[i]
+                        else:
+                            self._last[key] = value
+                            kept += 1
+                _prune(scope.metrics, lambda m: _has_points(m))
+            _prune(resource.scope_metrics, lambda s: len(s.metrics))
+        _prune(request.resource_metrics, lambda r: len(r.scope_metrics))
+        return kept
 
     def force_flush(self, timeout_millis=10000):  # noqa: D102
         return True
