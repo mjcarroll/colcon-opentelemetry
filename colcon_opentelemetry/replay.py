@@ -9,6 +9,8 @@ For CI jobs that archive ``log/*/otel`` instead of exporting live::
     colcon-otel-replay log/build_*/otel log/test_*/otel \\
         --endpoint http://collector:4318
 
+Files compressed with gzip (``traces.jsonl.gz``, ...) are read as well.
+
 The OTLP/HTTP JSON endpoints accept the files line by line. Note that a
 collector answers 200 before its backends store the data, so check the
 collector's own metrics or logs for export failures.
@@ -16,6 +18,7 @@ collector's own metrics or logs for export failures.
 
 import argparse
 import glob
+import gzip
 import os
 import sys
 import urllib.error
@@ -57,11 +60,16 @@ def replay(directory, endpoint, timeout=30, out=sys.stdout):
     headers = _headers()
     for filename, signal in SIGNALS:
         path = os.path.join(directory, filename)
-        if not os.path.isfile(path):
+        if os.path.isfile(path):
+            opener = open
+        elif os.path.isfile(path + '.gz'):
+            path += '.gz'
+            opener = gzip.open
+        else:
             continue
         url = f'{endpoint.rstrip("/")}/v1/{signal}'
         sent = 0
-        with open(path, 'rb') as f:
+        with opener(path, 'rb') as f:
             for number, line in enumerate(f, 1):
                 if not line.strip():
                     continue

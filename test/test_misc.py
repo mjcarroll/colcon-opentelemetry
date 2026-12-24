@@ -88,3 +88,28 @@ def test_file_metrics_only_export_changes(tmp_path):
     lines = (tmp_path / 'metrics.jsonl').read_text().splitlines()
     # nothing changed in the third export, so it wrote no line
     assert [packages(line) for line in lines] == [['a'], ['b'], ['a']]
+
+
+def test_replay_reads_plain_and_gzip(tmp_path, monkeypatch):
+    import gzip
+    import io
+
+    from colcon_opentelemetry import replay
+
+    (tmp_path / 'traces.jsonl').write_bytes(b'{"t":1}\n\n{"t":2}\n')
+    with gzip.open(str(tmp_path / 'logs.jsonl.gz'), 'wb') as f:
+        f.write(b'{"l":1}\n')
+    sent = []
+
+    def post(url, body, headers, timeout):
+        sent.append((url, body.strip()))
+        return 200, b'{}'
+
+    monkeypatch.setattr(replay, '_post', post)
+    assert replay.replay(str(tmp_path), 'http://c:4318/', out=io.StringIO()) \
+        == 0
+    assert sent == [
+        ('http://c:4318/v1/traces', b'{"t":1}'),
+        ('http://c:4318/v1/traces', b'{"t":2}'),
+        ('http://c:4318/v1/logs', b'{"l":1}'),
+    ]

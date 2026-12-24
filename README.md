@@ -77,6 +77,13 @@ and ingest it later, when the build cannot reach a collector while it runs:
 colcon-otel-replay 'log/*/otel' --endpoint https://collector.example:4318
 ```
 
+Compress the files before archiving them: the logs of a full ROS 2 test run are about 130 MB, and
+gzip makes them about 6 MB. The replay tool reads `traces.jsonl.gz` and friends as they are:
+
+```
+gzip log/*/otel/*.jsonl
+```
+
 ## Configuration
 
 All configuration is through environment variables, because colcon event handlers cannot add
