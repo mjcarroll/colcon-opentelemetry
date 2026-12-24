@@ -19,6 +19,7 @@ collector's own metrics or logs for export failures.
 import argparse
 import glob
 import gzip
+import json
 import os
 import sys
 import urllib.error
@@ -50,10 +51,27 @@ def _post(url, body, headers, timeout):
         return response.status, response.read()
 
 
-def replay(directory, endpoint, timeout=30, out=sys.stdout):
+def _label(line, attributes):
+    """Add resource attributes to every resource of one request."""
+    request = json.loads(line)
+    for key in ('resourceSpans', 'resourceMetrics', 'resourceLogs'):
+        for item in request.get(key, []):
+            resource = item.setdefault('resource', {})
+            kept = [a for a in resource.get('attributes', [])
+                    if a.get('key') not in attributes]
+            resource['attributes'] = kept + [
+                {'key': k, 'value': {'stringValue': v}}
+                for k, v in attributes.items()]
+    return json.dumps(request, separators=(',', ':')).encode()
+
+
+def replay(directory, endpoint, timeout=30, out=sys.stdout,
+           attributes=None):
     """
     Send the files in one directory.
 
+    :param attributes: resource attributes to add, or replace, in each
+      request: labels a run archived without them
     :returns: the number of requests that failed
     """
     failures = 0
@@ -73,6 +91,8 @@ def replay(directory, endpoint, timeout=30, out=sys.stdout):
             for number, line in enumerate(f, 1):
                 if not line.strip():
                     continue
+                if attributes:
+                    line = _label(line, attributes)
                 try:
                     status, body = _post(url, line, headers, timeout)
                 except (urllib.error.URLError, OSError) as e:
@@ -103,13 +123,25 @@ def main(argv=None):
         help='OTLP/HTTP base URL (default: OTEL_EXPORTER_OTLP_ENDPOINT or '
              '%(default)s)')
     parser.add_argument('--timeout', type=float, default=30)
+    parser.add_argument(
+        '--resource-attribute', action='append', default=[],
+        metavar='KEY=VALUE',
+        help='add a resource attribute to everything sent, e.g. '
+             'cicd.pipeline.run.id=233 (repeatable)')
     args = parser.parse_args(argv)
+    attributes = {}
+    for item in args.resource_attribute:
+        key, sep, value = item.partition('=')
+        if not sep or not key:
+            parser.error(f'not KEY=VALUE: {item}')
+        attributes[key] = value
     directories = []
     for pattern in args.directories:
         directories += sorted(glob.glob(pattern)) or [pattern]
     failures = 0
     for directory in directories:
-        failures += replay(directory, args.endpoint, args.timeout)
+        failures += replay(
+            directory, args.endpoint, args.timeout, attributes=attributes)
     return 1 if failures else 0
 
 

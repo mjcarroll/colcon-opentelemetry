@@ -139,6 +139,26 @@ def test_report_compare(tmp_path):
     assert '- `rcl`: `test_x` (new)' in out
 
 
+def test_report_origin(tmp_path):
+    path = tmp_path / 'traces.jsonl'
+    path.write_text(json.dumps({'resourceSpans': [{
+        'resource': {'attributes': [
+            {'key': k, 'value': {'stringValue': v}} for k, v in {
+                'cicd.pipeline.name': 'ci_linux',
+                'cicd.pipeline.run.id': '7',
+                'cicd.pipeline.run.url.full': 'https://ci/job/ci_linux/7/',
+                'ci.trigger': 'upstream', 'ci.started_by': 'user',
+                'ci.user': 'someone', 'ci.upstream.job': 'ci_launcher',
+                'ci.upstream.run.id': '3',
+                'ci.upstream.url': 'https://ci/job/ci_launcher/3/',
+            }.items()]},
+        'scopeSpans': [{'spans': [_span('a', 'x', 0, MIN)]}]}]}) + '\n')
+    out = report(Run([str(path)]))
+    assert '- build: [ci_linux #7](https://ci/job/ci_linux/7/)' in out
+    assert '- started: by [ci_launcher #3](https://ci/job/ci_launcher/3/), ' \
+        'by hand (someone)' in out
+
+
 def test_retried_ctest(tmp_path):
     spans = [
         _span('t', 'colcon test', 0, MIN, colcon__verb='test',

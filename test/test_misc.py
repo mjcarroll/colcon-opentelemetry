@@ -113,3 +113,24 @@ def test_replay_reads_plain_and_gzip(tmp_path, monkeypatch):
         ('http://c:4318/v1/traces', b'{"t":2}'),
         ('http://c:4318/v1/logs', b'{"l":1}'),
     ]
+
+
+def test_replay_labels_resources(tmp_path, monkeypatch):
+    from colcon_opentelemetry import replay
+
+    line = json.dumps({'resourceSpans': [{'resource': {'attributes': [
+        {'key': 'host.name', 'value': {'stringValue': 'h'}},
+        {'key': 'ci.trigger', 'value': {'stringValue': 'old'}}]},
+        'scopeSpans': []}]})
+    (tmp_path / 'traces.jsonl').write_text(line + '\n')
+    sent = []
+    monkeypatch.setattr(replay, '_post', lambda url, body, headers, t: (
+        sent.append(json.loads(body)), (200, b'{}'))[1])
+    assert replay.main([
+        str(tmp_path), '--endpoint', 'http://c:4318',
+        '--resource-attribute', 'ci.trigger=timer',
+        '--resource-attribute', 'cicd.pipeline.run.id=233']) == 0
+    attributes = sent[0]['resourceSpans'][0]['resource']['attributes']
+    assert {a['key']: a['value']['stringValue'] for a in attributes} == {
+        'host.name': 'h', 'ci.trigger': 'timer',
+        'cicd.pipeline.run.id': '233'}

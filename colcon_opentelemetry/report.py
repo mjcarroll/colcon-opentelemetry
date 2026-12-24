@@ -507,6 +507,39 @@ def _ccache(base, run, top):
     return ['## ccache misses by package', ''] + _table(header, table) + ['']
 
 
+def _origin(run):
+    """Describe the CI build and what started it, when it is labeled."""
+    r = run.resource
+    out = []
+    name, number = r.get('cicd.pipeline.name'), r.get('cicd.pipeline.run.id')
+    if name or number:
+        text = f'{name or "?"} #{number}' if number else name
+        url = r.get('cicd.pipeline.run.url.full')
+        out.append(f'- build: [{text}]({url})' if url else f'- build: {text}')
+    trigger = r.get('ci.trigger')
+    if trigger:
+        text = {'timer': 'nightly timer', 'user': 'by hand'}.get(
+            trigger, trigger)
+        if trigger == 'upstream' and r.get('ci.upstream.url'):
+            text = 'by [{0} #{1}]({2})'.format(
+                r.get('ci.upstream.job', 'upstream'),
+                r.get('ci.upstream.run.id', '?'), r['ci.upstream.url'])
+        started_by = r.get('ci.started_by')
+        if trigger == 'upstream' and started_by:
+            text += ', ' + {'timer': 'on the nightly timer',
+                            'user': 'by hand'}.get(started_by, started_by)
+        if r.get('ci.user'):
+            text += f' ({r["ci.user"]})'
+        out.append(f'- started: {text}')
+    if r.get('ci.pull_requests'):
+        out.append('- pull requests: ' + r['ci.pull_requests'])
+    for key, label in (('ci.test_branch', 'test branch'),
+                       ('ci.repos_url', 'repos file')):
+        if r.get(key):
+            out.append(f'- {label}: {r[key]}')
+    return out
+
+
 def report(run, base=None, top=10, min_change=30.0):
     """Return the Markdown report of a run, compared with a base run."""
     title = 'colcon run report' if base is None else \
@@ -515,6 +548,7 @@ def report(run, base=None, top=10, min_change=30.0):
     if base is not None:
         out.append(f'- base: trace `{", ".join(base.trace_ids) or "-"}`')
     out.append(f'- run: trace `{", ".join(run.trace_ids) or "-"}`')
+    out += _origin(run)
     for key in ('ros.distro', 'host.arch', 'os.description'):
         if key in run.resource:
             out.append(f'- {key}: {run.resource[key]}')

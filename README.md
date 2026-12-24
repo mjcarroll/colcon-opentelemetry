@@ -92,6 +92,9 @@ gzip makes them about 6 MB. The replay tool reads `traces.jsonl.gz` and friends 
 gzip log/*/otel/*.jsonl
 ```
 
+To label a run archived without its CI details, add resource attributes as it is sent:
+`--resource-attribute cicd.pipeline.run.id=233` (repeatable; replaces an attribute of that name).
+
 When the collector sends logs to Loki, cap its log batches, e.g. a `batch` processor with
 `send_batch_max_size: 1000`. Loki forwards each push to its ingester over gRPC, limited to 4 MiB by
 default, and answers a larger push with a 503 that the collector retries without end.
