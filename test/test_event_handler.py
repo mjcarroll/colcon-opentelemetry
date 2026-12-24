@@ -266,3 +266,41 @@ def test_flaky_ctest(env):
     points = _metrics(out)['colcon.tests.flaky']['sum']['dataPoints']
     assert [(p['asInt'], _attrs(p)) for p in points] == [
         ('1', {'colcon.package.name': 'pkg'})]
+
+
+def test_ccache_per_package(env, monkeypatch):
+    monkeypatch.setenv('COLCON_OTEL_CCACHE', '1')
+    monkeypatch.delenv('CCACHE_STATSLOG', raising=False)
+    monkeypatch.setattr(
+        'colcon_opentelemetry.run._ccache_stats', lambda: None)
+    handler = _handler('build')
+    log = os.environ['CCACHE_STATSLOG']
+    a, b = _job('a', env / 'build' / 'a'), _job('b', env / 'build' / 'b')
+    for job in (a, b):
+        handler((JobQueued(job.identifier, set()), job))
+        handler((JobStarted(job.identifier), job))
+    with open(log, 'a') as f:
+        f.write('# /src/a/x.c\ncache_miss\n'
+                '# /src/a/y.c\ndirect_cache_hit\n'
+                f'# {env}/build/a/gen.cpp\ndirect_cache_hit\n'
+                '# /src/b/z.c\ncache_miss\n'
+                '# /elsewhere.c\ncache_miss\n')
+    handler((JobEnded('a', 0), a))
+    handler((JobEnded('b', 0), b))
+    handler((EventReactorShutdown(), None))
+
+    spans = {s['name']: _attrs(s) for s in _spans(env / 'otel')}
+    assert spans['build a']['colcon.ccache.hits'] == '2'
+    assert spans['build a']['colcon.ccache.misses'] == '1'
+    assert spans['build a']['colcon.ccache.hit_rate'] == 0.6667
+    assert spans['build b']['colcon.ccache.misses'] == '1'
+    assert spans['colcon build']['colcon.ccache.unattributed'] == '1'
+    points = _metrics(env / 'otel')[
+        'colcon.package.ccache.requests']['sum']['dataPoints']
+    assert sorted(
+        (_attrs(p)['colcon.package.name'], _attrs(p)['ccache.result'],
+         p['asInt']) for p in points) == [
+        ('a', 'hit', '2'), ('a', 'miss', '1'), ('b', 'miss', '1')]
+    # the run's own statistics log is removed and the variable restored
+    assert not os.path.exists(log)
+    assert 'CCACHE_STATSLOG' not in os.environ

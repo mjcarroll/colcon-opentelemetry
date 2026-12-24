@@ -62,6 +62,7 @@ and `colcon.tests.flaky_names`, and `colcon.tests.flaky` counts them by package.
 | `colcon.run.critical_path.duration` | gauge, s | `colcon.verb` |
 | `colcon.run.parallelism` | gauge | `colcon.verb` |
 | `colcon.ccache.requests` | counter | `colcon.verb`, `ccache.result` (with `COLCON_OTEL_CCACHE=1`) |
+| `colcon.package.ccache.requests` | counter | `colcon.verb`, `colcon.package.name`, `ccache.result` (`hit`, `miss`, `uncacheable`; with `COLCON_OTEL_CCACHE=1`) |
 | `system.cpu.load_average.1m`, `system.memory.utilization` | gauge | sampled during the run |
 
 `colcon.result` values come from `cicd.pipeline.task.run.result`: `success`, `failure`,
@@ -111,7 +112,7 @@ command line options.
 | `COLCON_OTEL_TEST_LOGS` | `all` | One record per test case: `all`, `failed` or `none` |
 | `COLCON_OTEL_TEST_SPAN_MIN_SECONDS` | `30` | Passing tests at least this slow get a span (failed tests always do) |
 | `COLCON_OTEL_LOG_LINE_MAX` | `4096` | Truncate longer output lines |
-| `COLCON_OTEL_CCACHE` | `0` | `1` records `ccache --print-stats` deltas on the root span and as metrics |
+| `COLCON_OTEL_CCACHE` | `0` | `1` records `ccache --print-stats` deltas on the root span, and each package's hits and misses from ccache's statistics log (ccache 4.4 or later; `CCACHE_STATSLOG` is set for the run unless already set) |
 | `COLCON_OTEL_SHUTDOWN_TIMEOUT` | `10` | Seconds colcon may wait at exit for OTLP export. Files are always written in full first |
 | `COLCON_OTEL_TRACE_URL` | unset | Template printed at the end, e.g. `https://grafana.example/explore?...{trace_id}` |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Milliseconds between metric exports during the run |

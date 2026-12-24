@@ -11,6 +11,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -28,6 +29,7 @@ from colcon_core.event_reactor import EventReactorShutdown
 from colcon_core.location import get_log_path
 from colcon_core.subprocess import SIGINT_RESULT
 from colcon_core.logging import colcon_logger
+from colcon_opentelemetry import ccache as ccache_stats
 from colcon_opentelemetry import test_results
 from colcon_opentelemetry.compat import SeverityNumber
 from colcon_opentelemetry.resource import resource_attributes
@@ -168,7 +170,8 @@ def _memory_utilization():
 class _Job:
 
     __slots__ = (
-        'name', 'type', 'path', 'dependencies', 'result_base', 'start_ns',
+        'name', 'type', 'path', 'build_path', 'dependencies', 'result_base',
+        'start_ns',
         'end_ns', 'rc', 'result', 'span', 'ctx', 'commands', 'test_failures',
         'buffer', 'lines', 'ctest_outcomes', 'queue_wait', 'tests')
 
@@ -176,6 +179,7 @@ class _Job:
         self.name = name
         self.type = None
         self.path = None
+        self.build_path = None
         self.dependencies = set()
         self.result_base = None
         self.start_ns = None
@@ -285,6 +289,10 @@ class Run:
             os.environ.pop('TRACESTATE', None)
 
         self._ccache_before = _ccache_stats() if config.ccache else None
+        self._ccache_log = self._ccache_owned = None
+        self._ccache = ccache_stats.Attribution()
+        if config.ccache:
+            self._start_ccache_log()
         self._log_handler = _ColconLogHandler(self)
         logging.getLogger('colcon').addHandler(self._log_handler)
         atexit.register(self._atexit)
@@ -292,6 +300,24 @@ class Run:
         self._install_sigterm_handler()
 
     # setup
+
+    def _start_ccache_log(self):
+        # ccache appends a block per call to this file: a file set by the
+        # user is read from its current end and kept
+        path = os.environ.get('CCACHE_STATSLOG')
+        if not path:
+            try:
+                fd, path = tempfile.mkstemp(
+                    prefix='colcon-ccache-', suffix='.log',
+                    dir=self.files_dir if self.files_dir and os.path.isdir(
+                        self.files_dir) else None)
+                os.close(fd)
+            except OSError:
+                return
+            self._ccache_owned = path
+            self._saved_env['CCACHE_STATSLOG'] = None
+            os.environ['CCACHE_STATSLOG'] = path
+        self._ccache_log = ccache_stats.StatsLog(path)
 
     @staticmethod
     def _files_dir(config):
@@ -346,6 +372,9 @@ class Run:
         self.m_ccache = meter.create_counter(
             'colcon.ccache.requests', unit='{request}',
             description='ccache results during the run')
+        self.m_package_ccache = meter.create_counter(
+            'colcon.package.ccache.requests', unit='{request}',
+            description='ccache calls by package and result')
 
         if hasattr(os, 'getloadavg'):
             def load_average(options):
@@ -438,6 +467,11 @@ class Run:
                 path = getattr(pkg, 'path', None)
                 state.path = str(path) if path is not None else None
             args = getattr(task_context, 'args', None)
+            # colcon gives each package its own build base
+            state.build_path = getattr(args, 'build_base', None)
+            if self._ccache_log is not None:
+                self._ccache.add_package(
+                    state.name, state.path, state.build_path)
             state.result_base = getattr(args, 'test_result_base', None) or \
                 getattr(args, 'build_base', None)
         return state
@@ -598,6 +632,7 @@ class Run:
         if tests is not None:
             span.set_attributes({
                 f'colcon.tests.{key}': value for key, value in tests.items()})
+        self._record_ccache(state)
         flaky = self._record_flaky(state)
         if flaky:
             span.set_attributes({
@@ -627,6 +662,28 @@ class Run:
                     self.emit_log(
                         timestamp, line, severity, state.ctx, attributes)
             state.buffer = None
+
+    def _record_ccache(self, state):
+        if self._ccache_log is None:
+            return
+        self._ccache.add(self._ccache_log.read())
+        counts = self._ccache.counts.get(state.name)
+        if not counts:
+            return
+        hits, misses = counts[ccache_stats.HIT], counts[ccache_stats.MISS]
+        state.span.set_attributes(_clean({
+            'colcon.ccache.hits': hits,
+            'colcon.ccache.misses': misses,
+            'colcon.ccache.uncacheable': counts[ccache_stats.UNCACHEABLE],
+            'colcon.ccache.hit_rate': round(hits / (hits + misses), 4)
+            if hits + misses else None,
+        }))
+        for result, value in counts.items():
+            if value:
+                self.m_package_ccache.add(value, {
+                    'colcon.verb': self.verb,
+                    'colcon.package.name': state.name,
+                    'ccache.result': result})
 
     def _record_flaky(self, state):
         """Report CTest tests that failed, then passed on a retry.
@@ -762,6 +819,11 @@ class Run:
                 else:
                     os.environ[key] = value
             logging.getLogger('colcon').removeHandler(self._log_handler)
+            if self._ccache_owned:
+                try:
+                    os.remove(self._ccache_owned)
+                except OSError:
+                    pass
             if self._previous_sigterm is not None:
                 try:
                     signal.signal(signal.SIGTERM, self._previous_sigterm)
@@ -827,6 +889,11 @@ class Run:
                 if ccache.get(key):
                     self.m_ccache.add(ccache[key], {
                         'colcon.verb': self.verb, 'ccache.result': key})
+        if self._ccache_log is not None:
+            self._ccache.add(self._ccache_log.read())
+            unattributed = sum(self._ccache.unattributed.values())
+            if self._ccache.counts or unattributed:
+                attributes['colcon.ccache.unattributed'] = unattributed
         self.root.set_attributes(attributes)
         if result != SUCCESS:
             self.root.set_status(Status(StatusCode.ERROR, result))
